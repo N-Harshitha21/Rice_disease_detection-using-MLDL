@@ -1,0 +1,5 @@
+Leaf Blast
+
+A serious fungal disease caused by Magnaporthe oryzae that affects rice leaves, stems, and panicles. This pathogen thrives in warm, humid conditions and can cause significant yield losses if not managed properly.
+
+Severity level: High

@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: rice-disease-api
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 1 --timeout 60 app:app
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: FLASK_ENV
+        value: production
+      - key: TF_CPP_MIN_LOG_LEVEL
+        value: "2"

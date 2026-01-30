@@ -1,0 +1,119 @@
+name: Deploy to Cloud Run
+
+on:
+  push:
+    branches: [ main, master ]
+    paths: 
+      - 'backend/**'
+      - '.github/workflows/deploy-cloud-run.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'backend/**'
+  workflow_dispatch:  # Manual trigger
+
+env:
+  PROJECT_ID: rice-disease-detection-app
+  SERVICE_NAME: rice-disease-api
+  REGION: us-central1
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Cloud SDK
+      uses: google-github-actions/setup-gcloud@v2
+      with:
+        project_id: ${{ env.PROJECT_ID }}
+
+    - name: Authenticate to Google Cloud
+      uses: google-github-actions/auth@v2
+      with:
+        workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+        service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+    - name: Configure Docker for GCR
+      run: gcloud auth configure-docker
+
+    - name: Check model and class files
+      run: |
+        cd backend
+        echo "Checking required files..."
+        ls -la rice_emergency_model.h5 || { echo "❌ Model file missing!"; exit 1; }
+        ls -la class_names_emergency.json || { echo "❌ Class names file missing!"; exit 1; }
+        echo "✅ All required files present"
+
+    - name: Build and Deploy to Cloud Run
+      run: |
+        cd backend
+        echo "🚀 Starting deployment..."
+        
+        # Deploy with source-based build (faster for CI/CD)
+        gcloud run deploy ${{ env.SERVICE_NAME }} \
+          --source . \
+          --platform managed \
+          --region ${{ env.REGION }} \
+          --allow-unauthenticated \
+          --memory 4Gi \
+          --cpu 2 \
+          --timeout 600 \
+          --cpu-boost \
+          --max-instances 10 \
+          --port 8080 \
+          --set-env-vars "TF_CPP_MIN_LOG_LEVEL=2,TF_ENABLE_ONEDNN_OPTS=0,PYTHONUNBUFFERED=1" \
+          --quiet
+
+    - name: Get service URL
+      id: get-url
+      run: |
+        SERVICE_URL=$(gcloud run services describe ${{ env.SERVICE_NAME }} \
+          --platform managed \
+          --region ${{ env.REGION }} \
+          --format 'value(status.url)')
+        echo "SERVICE_URL=$SERVICE_URL" >> $GITHUB_OUTPUT
+        echo "🌐 Service deployed at: $SERVICE_URL"
+
+    - name: Wait for service to be ready
+      run: |
+        echo "⏳ Waiting for service to warm up..."
+        sleep 30
+
+    - name: Health check
+      run: |
+        echo "🏥 Performing health check..."
+        SERVICE_URL=${{ steps.get-url.outputs.SERVICE_URL }}
+        
+        # Try health check with retries
+        for i in {1..5}; do
+          echo "Attempt $i/5..."
+          if curl -f -m 120 "$SERVICE_URL/" > /dev/null 2>&1; then
+            echo "✅ Health check passed!"
+            break
+          elif [ $i -eq 5 ]; then
+            echo "❌ Health check failed after 5 attempts"
+            exit 1
+          else
+            echo "⏳ Retrying in 30 seconds..."
+            sleep 30
+          fi
+        done
+
+    - name: Verify deployment
+      run: |
+        cd backend
+        SERVICE_URL=${{ steps.get-url.outputs.SERVICE_URL }}
+        python3 verify_deployment.py "$SERVICE_URL"
+
+    - name: Update deployment status
+      run: |
+        echo "🎉 Deployment completed successfully!"
+        echo "📊 Service URL: ${{ steps.get-url.outputs.SERVICE_URL }}"
+        echo "📱 Update Flutter app with: static const String _deployedUrl = '${{ steps.get-url.outputs.SERVICE_URL }}';"

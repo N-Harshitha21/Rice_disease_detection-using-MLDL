@@ -1,0 +1,42 @@
+steps:
+  # Build the container image
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['build', '-t', 'gcr.io/$PROJECT_ID/rice-disease-api:$BUILD_ID', '.']
+  
+  # Push the container image to Container Registry
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['push', 'gcr.io/$PROJECT_ID/rice-disease-api:$BUILD_ID']
+  
+  # Deploy container image to Cloud Run
+  - name: 'gcr.io/cloud-builders/gcloud'
+    args:
+    - 'run'
+    - 'deploy'
+    - 'rice-disease-api'
+    - '--image'
+    - 'gcr.io/$PROJECT_ID/rice-disease-api:$BUILD_ID'
+    - '--region'
+    - 'us-central1'
+    - '--platform'
+    - 'managed'
+    - '--allow-unauthenticated'
+    - '--memory'
+    - '4Gi'
+    - '--cpu'
+    - '2'
+    - '--timeout'
+    - '600'
+    - '--cpu-boost'
+    - '--max-instances'
+    - '10'
+    - '--port'
+    - '8080'
+
+# Store images in Google Container Registry
+images:
+  - 'gcr.io/$PROJECT_ID/rice-disease-api:$BUILD_ID'
+
+# Substitution variables
+substitutions:
+  _SERVICE_NAME: rice-disease-api
+  _REGION: us-central1

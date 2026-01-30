@@ -1,0 +1,94 @@
+name: Test Backend
+
+on:
+  push:
+    branches: [ main, master, develop ]
+    paths: 
+      - 'backend/**'
+      - '.github/workflows/test-backend.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'backend/**'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+
+    - name: Cache pip dependencies
+      uses: actions/cache@v3
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('backend/requirements.txt') }}
+        restore-keys: |
+          ${{ runner.os }}-pip-
+
+    - name: Install dependencies
+      run: |
+        cd backend
+        pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install pytest requests
+
+    - name: Check model files
+      run: |
+        cd backend
+        echo "Checking model files..."
+        ls -la rice_emergency_model.h5 || { echo "❌ Model file missing!"; exit 1; }
+        ls -la class_names_emergency.json || { echo "❌ Class names file missing!"; exit 1; }
+        echo "✅ Model files present"
+
+    - name: Test model loading
+      run: |
+        cd backend
+        python -c "
+        import os
+        os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0'
+        os.environ['TF_CPP_MIN_LOG_LEVEL'] = '2'
+        
+        import tensorflow as tf
+        tf.config.set_visible_devices([], 'GPU')
+        
+        print('Testing model loading...')
+        try:
+            model = tf.keras.models.load_model('rice_emergency_model.h5', compile=False)
+            model.compile(optimizer='adam', loss='categorical_crossentropy', metrics=['accuracy'])
+            print('✅ Model loaded successfully!')
+            print('Input shape:', model.input_shape)
+            print('Output shape:', model.output_shape)
+        except Exception as e:
+            print('❌ Model loading failed:', e)
+            exit(1)
+        "
+
+    - name: Test class names loading
+      run: |
+        cd backend
+        python -c "
+        import json
+        with open('class_names_emergency.json') as f:
+            classes = json.load(f)
+        print(f'✅ Loaded {len(classes)} classes:', classes)
+        assert len(classes) == 9, f'Expected 9 classes, got {len(classes)}'
+        "
+
+    - name: Run basic API tests
+      run: |
+        cd backend
+        python test_api.py
+
+    - name: Lint Python code
+      run: |
+        cd backend
+        pip install flake8
+        flake8 app.py --max-line-length=120 --ignore=E501,W503 || true
+        echo "✅ Code linting completed"

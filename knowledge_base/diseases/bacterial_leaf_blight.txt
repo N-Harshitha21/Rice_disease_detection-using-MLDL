@@ -1,0 +1,5 @@
+Bacterial Leaf Blight
+
+A serious bacterial disease caused by Xanthomonas oryzae that creates water-soaked lesions progressing to yellow stripes along leaf veins. This disease can cause complete crop failure in severe cases.
+
+Severity level: Very High

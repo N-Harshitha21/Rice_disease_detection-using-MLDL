@@ -1,0 +1,74 @@
+name: Manual Deploy to Cloud Run
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deployment environment'
+        required: true
+        default: 'production'
+        type: choice
+        options:
+        - production
+        - staging
+      memory:
+        description: 'Memory allocation (e.g., 4Gi)'
+        required: false
+        default: '4Gi'
+      cpu:
+        description: 'CPU allocation'
+        required: false
+        default: '2'
+
+env:
+  PROJECT_ID: rice-disease-detection-app
+  SERVICE_NAME: rice-disease-api
+  REGION: us-central1
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment }}
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Cloud SDK
+      uses: google-github-actions/setup-gcloud@v2
+      with:
+        project_id: ${{ env.PROJECT_ID }}
+
+    - name: Authenticate to Google Cloud
+      uses: google-github-actions/auth@v2
+      with:
+        credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+    - name: Deploy with custom settings
+      run: |
+        cd backend
+        echo "🚀 Manual deployment with custom settings..."
+        echo "Environment: ${{ github.event.inputs.environment }}"
+        echo "Memory: ${{ github.event.inputs.memory }}"
+        echo "CPU: ${{ github.event.inputs.cpu }}"
+        
+        gcloud run deploy ${{ env.SERVICE_NAME }} \
+          --source . \
+          --platform managed \
+          --region ${{ env.REGION }} \
+          --allow-unauthenticated \
+          --memory ${{ github.event.inputs.memory }} \
+          --cpu ${{ github.event.inputs.cpu }} \
+          --timeout 600 \
+          --cpu-boost \
+          --max-instances 10 \
+          --port 8080 \
+          --set-env-vars "TF_CPP_MIN_LOG_LEVEL=2,TF_ENABLE_ONEDNN_OPTS=0" \
+          --quiet
+
+    - name: Verify deployment
+      run: |
+        cd backend
+        SERVICE_URL=$(gcloud run services describe ${{ env.SERVICE_NAME }} --platform managed --region ${{ env.REGION }} --format 'value(status.url)')
+        echo "🌐 Deployed at: $SERVICE_URL"
+        python3 verify_deployment.py "$SERVICE_URL"

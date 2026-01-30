@@ -1,0 +1,21 @@
+{
+  "domain": "rice agriculture",
+  "language": "en",
+  "knowledge_type": "plant disease management",
+  "document_structure": {
+    "diseases": "high-level disease descriptions and severity",
+    "symptoms": "visual and physical symptoms observed on rice leaves",
+    "treatments": "chemical, organic, and preventive control measures"
+  },
+  "diseases_supported": [
+    "leaf_blast",
+    "brown_spot",
+    "sheath_blight",
+    "leaf_scald",
+    "leaf_smut",
+    "bacterial_leaf_blight",
+    "rice_hispa",
+    "healthy"
+  ],
+  "intended_use": "retrieval augmented generation for rice disease diagnosis assistance"
+}
