@@ -319,6 +319,29 @@ For questions or support, please open an issue in the repository.
 
 ---
 
+## Output Demonstration 📱
+
+### 🔍 Semantic Search
+See [Output Demo](docs/output_demo.md#-semantic-search-output) for complete demonstration.
+
+**Query**: "brown spots on rice leaves" → **Result**: brown_spot (0.698 relevance)
+
+This output demonstrates vector-based semantic retrieval using Endee.
+
+### 🤖 RAG-Based Advice  
+See [Output Demo](docs/output_demo.md#-rag-based-advice-output) for complete demonstration.
+
+**Question**: "How should I treat bacterial leaf blight?" → **Result**: Comprehensive treatment advice
+
+This shows retrieval-augmented generation using vector search results.
+
+### 🧠 CNN + Vector Enhanced Prediction
+See [Output Demo](docs/output_demo.md#-cnn--vector-enhanced-prediction) for complete demonstration.
+
+**CNN**: 85.2% confidence → **Enhanced**: +3 vector results with symptoms & treatments
+
+CNN predictions are enhanced with vector-retrieved disease knowledge.
+
 ## Technology Stack 💻
 
 - **Frontend**: Flutter (Cross-platform mobile)
