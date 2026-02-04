@@ -7,12 +7,18 @@ Loads the trained H5 model and provides /predict endpoint
 import os
 import json
 import numpy as np
+import requests
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import tensorflow as tf
 from PIL import Image
 import io
 import base64
+import sys
+
+# Add parent directory to path for imports
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from embeddings.generate_embeddings import generate_embedding
 
 app = Flask(__name__)
 CORS(app)  # Enable CORS for Flutter app
@@ -20,6 +26,10 @@ CORS(app)  # Enable CORS for Flutter app
 # Global variables
 model = None
 class_names = None
+
+# Endee configuration
+ENDEE_BASE_URL = "http://localhost:8080"
+ENDEE_INDEX_NAME = "rice_disease_knowledge"
 
 def load_model_and_classes():
     """Load the trained model and class names"""
@@ -128,6 +138,102 @@ def preprocess_image(image_data):
         print(f"❌ Error preprocessing image: {e}")
         return None
 
+def query_endee_knowledge(disease_name: str, top_k: int = 3) -> list:
+    """Query Endee for relevant knowledge about a specific disease"""
+    try:
+        # Generate embedding for the disease query
+        query_text = f"rice disease {disease_name} symptoms treatment information"
+        query_embedding = generate_embedding(query_text)
+        
+        # Try Endee first, fallback to local vector store
+        try:
+            # Search Endee
+            payload = {
+                "vector": query_embedding,
+                "top_k": top_k,
+                "include_metadata": True
+            }
+            
+            response = requests.post(
+                f"{ENDEE_BASE_URL}/indexes/{ENDEE_INDEX_NAME}/search", 
+                json=payload, 
+                timeout=3
+            )
+            
+            if response.status_code == 200:
+                results = response.json().get("matches", [])
+                # Extract and format the knowledge
+                knowledge_items = []
+                for result in results:
+                    metadata = result.get("metadata", {})
+                    knowledge_items.append({
+                        "category": metadata.get("category", ""),
+                        "disease": metadata.get("disease", ""),
+                        "text": metadata.get("full_text", metadata.get("text", "")),
+                        "relevance_score": result.get("score", 0)
+                    })
+                return knowledge_items
+        except:
+            pass
+        
+        # Fallback to local vector store
+        from endee.local_vector_store import LocalVectorStore
+        store = LocalVectorStore()
+        results = store.search(query_embedding, top_k)
+        
+        knowledge_items = []
+        for result in results:
+            metadata = result.get("metadata", {})
+            knowledge_items.append({
+                "category": metadata.get("category", ""),
+                "disease": metadata.get("disease", ""),
+                "text": metadata.get("full_text", metadata.get("text", "")),
+                "relevance_score": result.get("score", 0)
+            })
+        
+        return knowledge_items
+            
+    except Exception as e:
+        print(f"❌ Error querying vector knowledge: {e}")
+        return []
+
+def semantic_search(query: str, top_k: int = 5) -> list:
+    """Perform semantic search on the knowledge base"""
+    try:
+        # Generate embedding for the search query
+        query_embedding = generate_embedding(query)
+        
+        # Try Endee first, fallback to local vector store
+        try:
+            # Search Endee
+            payload = {
+                "vector": query_embedding,
+                "top_k": top_k,
+                "include_metadata": True
+            }
+            
+            response = requests.post(
+                f"{ENDEE_BASE_URL}/indexes/{ENDEE_INDEX_NAME}/search", 
+                json=payload, 
+                timeout=3
+            )
+            
+            if response.status_code == 200:
+                results = response.json().get("matches", [])
+                return results
+        except:
+            pass
+            
+        # Fallback to local vector store
+        from endee.local_vector_store import LocalVectorStore
+        store = LocalVectorStore()
+        results = store.search(query_embedding, top_k)
+        return results
+            
+    except Exception as e:
+        print(f"❌ Error in semantic search: {e}")
+        return []
+
 @app.route('/', methods=['GET'])
 def health_check():
     """Health check endpoint"""
@@ -203,19 +309,27 @@ def predict():
         # Sort by confidence
         all_predictions.sort(key=lambda x: x['confidence'], reverse=True)
         
-        # Disease information
+        # Disease information (static fallback)
         disease_info = get_disease_info(predicted_disease)
+        
+        # Query Endee for enhanced knowledge
+        endee_knowledge = query_endee_knowledge(predicted_disease, top_k=5)
+        
+        # Combine static and vector search results
+        enhanced_info = enhance_disease_info(disease_info, endee_knowledge)
         
         return jsonify({
             'success': True,
             'predicted_disease': predicted_disease,
             'confidence': confidence,
             'formatted_name': format_disease_name(predicted_disease),
-            'description': disease_info['description'],
-            'symptoms': disease_info['symptoms'],
-            'treatments': disease_info['treatments'],
-            'severity': disease_info['severity'],
-            'all_predictions': all_predictions[:3]  # Top 3 predictions
+            'description': enhanced_info['description'],
+            'symptoms': enhanced_info['symptoms'],
+            'treatments': enhanced_info['treatments'],
+            'severity': enhanced_info['severity'],
+            'all_predictions': all_predictions[:3],  # Top 3 predictions
+            'vector_search_results': len(endee_knowledge),
+            'knowledge_source': 'vector_enhanced' if endee_knowledge else 'static'
         })
         
     except Exception as e:
@@ -224,6 +338,164 @@ def predict():
             'error': 'Prediction failed',
             'message': str(e)
         }), 500
+
+@app.route('/semantic-search', methods=['POST'])
+def semantic_search_endpoint():
+    """Semantic search endpoint for rice disease knowledge"""
+    try:
+        data = request.get_json()
+        
+        if not data or 'query' not in data:
+            return jsonify({
+                'error': 'No query provided',
+                'message': 'Please send a search query in JSON body'
+            }), 400
+        
+        query = data['query']
+        top_k = data.get('top_k', 5)
+        
+        # Perform semantic search
+        results = semantic_search(query, top_k)
+        
+        if not results:
+            return jsonify({
+                'success': True,
+                'query': query,
+                'results': [],
+                'message': 'No relevant results found'
+            })
+        
+        # Format results for response
+        formatted_results = []
+        for result in results:
+            metadata = result.get('metadata', {})
+            formatted_results.append({
+                'disease': metadata.get('disease', ''),
+                'category': metadata.get('category', ''),
+                'text': metadata.get('text', ''),
+                'relevance_score': result.get('score', 0),
+                'full_text': metadata.get('full_text', metadata.get('text', ''))
+            })
+        
+        return jsonify({
+            'success': True,
+            'query': query,
+            'results': formatted_results,
+            'total_results': len(formatted_results)
+        })
+        
+    except Exception as e:
+        print(f"❌ Semantic search error: {e}")
+        return jsonify({
+            'error': 'Search failed',
+            'message': str(e)
+        }), 500
+
+@app.route('/get-advice', methods=['POST'])
+def get_advice_endpoint():
+    """RAG endpoint that provides comprehensive advice based on user query"""
+    try:
+        data = request.get_json()
+        
+        if not data or 'question' not in data:
+            return jsonify({
+                'error': 'No question provided',
+                'message': 'Please send a question in JSON body'
+            }), 400
+        
+        question = data['question']
+        
+        # Perform semantic search to find relevant knowledge
+        relevant_docs = semantic_search(question, top_k=5)
+        
+        if not relevant_docs:
+            return jsonify({
+                'success': True,
+                'question': question,
+                'advice': 'I don\'t have specific information about that. Please consult an agricultural expert.',
+                'sources': [],
+                'confidence': 'low'
+            })
+        
+        # Compile advice from relevant documents
+        advice_parts = []
+        sources = []
+        
+        for doc in relevant_docs:
+            metadata = doc.get('metadata', {})
+            text = metadata.get('full_text', metadata.get('text', ''))
+            disease = metadata.get('disease', '')
+            category = metadata.get('category', '')
+            score = doc.get('score', 0)
+            
+            if text and score > 0.3:  # Only include if relevance is reasonable
+                advice_parts.append(f"**{category.title()} - {disease.replace('_', ' ').title()}**: {text}")
+                sources.append({
+                    'disease': disease,
+                    'category': category,
+                    'relevance_score': score
+                })
+        
+        # Compile final advice
+        if advice_parts:
+            advice = f"Based on the rice disease knowledge base, here's what I found:\n\n" + "\n\n".join(advice_parts)
+            confidence = 'high' if len(sources) >= 3 else 'medium'
+        else:
+            advice = "I found some potentially relevant information, but it may not directly answer your question. Please consult an agricultural expert for specific advice."
+            confidence = 'low'
+        
+        return jsonify({
+            'success': True,
+            'question': question,
+            'advice': advice,
+            'sources': sources,
+            'confidence': confidence,
+            'total_sources': len(sources)
+        })
+        
+    except Exception as e:
+        print(f"❌ Get advice error: {e}")
+        return jsonify({
+            'error': 'Advice generation failed',
+            'message': str(e)
+        }), 500
+
+def enhance_disease_info(static_info: dict, endee_knowledge: list) -> dict:
+    """Enhance static disease information with Endee vector search results"""
+    if not endee_knowledge:
+        return static_info
+    
+    # Group knowledge by category
+    symptoms_knowledge = []
+    treatments_knowledge = []
+    disease_knowledge = []
+    
+    for item in endee_knowledge:
+        category = item.get('category', '')
+        text = item.get('text', '')
+        if category == 'symptoms' and text:
+            symptoms_knowledge.append(text)
+        elif category == 'treatments' and text:
+            treatments_knowledge.append(text)
+        elif category == 'diseases' and text:
+            disease_knowledge.append(text)
+    
+    # Enhance the static information
+    enhanced_info = static_info.copy()
+    
+    # Use vector search description if available
+    if disease_knowledge:
+        enhanced_info['description'] = disease_knowledge[0]
+    
+    # Enhance symptoms with vector search results
+    if symptoms_knowledge:
+        enhanced_info['symptoms'] = symptoms_knowledge[0].split('\n')
+    
+    # Enhance treatments with vector search results  
+    if treatments_knowledge:
+        enhanced_info['treatments'] = treatments_knowledge[0].split('\n')
+    
+    return enhanced_info
 
 def format_disease_name(disease_name):
     """Convert snake_case to Title Case"""
